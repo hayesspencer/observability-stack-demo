@@ -1,0 +1,77 @@
+# Alert rules for the demo-app.
+# Each rule has a clear `for:` window to avoid flapping on transient blips —
+# a common interview question is "why doesn't this fire instantly?"
+
+groups:
+  - name: demo-app.rules
+    interval: 10s
+    rules:
+      # Scrape target down — proxy for "the service is unreachable".
+      - alert: ServiceDown
+        expr: up{job="demo-app"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: demo-app
+        annotations:
+          summary: "demo-app target is down"
+          description: "Prometheus has not been able to scrape demo-app for >30s. Check the container and its dependencies."
+
+      # 5xx error rate over a 2-minute window crosses 5%.
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{service="demo-app",status="5xx"}[2m]))
+            /
+            sum(rate(http_requests_total{service="demo-app"}[2m]))
+          ) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+          service: demo-app
+        annotations:
+          summary: "demo-app 5xx error rate >5% for 1m"
+          description: "Sustained 5xx error rate on demo-app. Check /api/flaky FLAKY_ERROR_RATE and downstream health."
+
+      # P95 latency crosses 1s.
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, route) (rate(http_request_duration_seconds_bucket{service="demo-app"}[2m]))
+          ) > 1.0
+        for: 2m
+        labels:
+          severity: warning
+          service: demo-app
+        annotations:
+          summary: "demo-app p95 latency >1s on {{ $labels.route }}"
+          description: "Sustained high p95 latency. /api/slow is expected to be slow; alert on routes that shouldn't be."
+
+      # A declared dependency is reporting itself as down.
+      - alert: DependencyDown
+        expr: demo_dependency_up == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: demo-app
+        annotations:
+          summary: "demo-app dependency {{ $labels.dependency }} is down"
+          description: "/readyz will return 503 until {{ $labels.dependency }} recovers."
+
+      # Payment-failure rate over 5 minutes >2% — business-level SLO.
+      - alert: PaymentFailureRate
+        expr: |
+          (
+            sum(rate(demo_payments_processed_total{outcome="failure"}[5m]))
+            /
+            sum(rate(demo_payments_processed_total[5m]))
+          ) > 0.02
+        for: 2m
+        labels:
+          severity: warning
+          service: demo-app
+          team: payments
+        annotations:
+          summary: "Payment failure rate >2% over 5m"
+          description: "Investigate payment_failed responses on /api/payment."

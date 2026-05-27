@@ -1,0 +1,94 @@
+# observability-stack-demo
+# One-command stack: FastAPI app + Prometheus + Grafana + Alertmanager + Redis + load-gen.
+#
+#   docker compose up -d
+#   open http://localhost:3000  (Grafana, admin/admin)
+#   open http://localhost:9090  (Prometheus)
+#   open http://localhost:9093  (Alertmanager)
+
+services:
+  app:
+    build: ./app
+    image: observability-demo-app:latest
+    container_name: demo-app
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      FLAKY_ERROR_RATE: "0.10"
+      PAYMENT_ERROR_RATE: "0.03"
+      SLOW_P50_MS: "500"
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: demo-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: demo-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=1h
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - app
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: demo-alertmanager
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: demo-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+  load-gen:
+    image: alpine/curl:8.10.0
+    container_name: demo-load-gen
+    command: ["/bin/sh", "/load-gen/run.sh"]
+    volumes:
+      - ./load-gen:/load-gen:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped

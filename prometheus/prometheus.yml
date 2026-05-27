@@ -1,0 +1,32 @@
+# Prometheus scrape + alerting config for the demo stack.
+# - Scrapes the demo-app every 5s (snappy for a demo; production typically uses 15-30s).
+# - Loads alert rules from /etc/prometheus/rules/.
+# - Routes firing alerts to Alertmanager.
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  scrape_timeout: 3s
+  external_labels:
+    cluster: demo
+    env: local
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: demo-app
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:8000"]
+        labels:
+          service: demo-app

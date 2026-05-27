@@ -1,0 +1,26 @@
+# Alertmanager config — simple log-only receiver for the demo.
+# In production you'd wire this to PagerDuty/Slack/Opsgenie; for the demo, the
+# webhook target is a no-op URL — firing alerts are still visible in the
+# Alertmanager UI at http://localhost:9093.
+
+route:
+  receiver: default
+  group_by: ["alertname", "service"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 5m
+
+receivers:
+  - name: default
+    webhook_configs:
+      - url: "http://localhost:5001/webhook"
+        send_resolved: true
+
+inhibit_rules:
+  # If a service is fully down (ServiceDown firing), suppress its high-error-rate
+  # alerts — they're symptoms of the outage, not independent signals.
+  - source_matchers:
+      - alertname="ServiceDown"
+    target_matchers:
+      - severity="warning"
+    equal: ["service"]
